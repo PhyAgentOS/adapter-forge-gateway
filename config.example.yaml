@@ -1,6 +1,7 @@
 # Gateway 节点配置示例
 # 启动方式：
-#   forge-gateway --config config.example.yaml
+#   uv run python main.py --config config.example.yaml
+#   （若使用 PyInstaller 冻结产物：./dist/forge_gateway --config config.example.yaml）
 #
 # Gateway 将 Dora 的 JointState / JointCommand / Image 数据流以及可选的 Forge Tool
 # 端点桥接为统一的 HTTP/REST、SSE 与 WebSocket 服务接口。
