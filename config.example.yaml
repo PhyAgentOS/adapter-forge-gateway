@@ -1,15 +1,18 @@
-# Gateway node example config.
+# Gateway node example configuration.
 # Run with:
-#   gateway --config config.example.yaml
+#   forge-gateway --config config.example.yaml
 #
-# Gateway 将 Dora 中的机器人状态、动作和图像转为 HTTP/WebSocket 接口。
-# 频率字段会被限制在 0.1-120 Hz，JPEG 质量范围为 1-100。
+# Gateway bridges Dora JointState / JointCommand / Image streams and optional Forge Tool
+# endpoints onto HTTP/REST, SSE, and WebSocket interfaces.
 
-host: 127.0.0.1  # 监听地址；127.0.0.1 仅本机访问，0.0.0.0 允许局域网访问。
-port: 9001       # HTTP/WebSocket 端口；需避免与其他服务冲突。
+# Network bind address: 127.0.0.1 restricts access to localhost; 0.0.0.0 exposes LAN access.
+host: 127.0.0.1
 
-# Display/order filter for JointState and JointCommand values.
-# 顺序必须与 task_robot 输出的 JointState/JointCommand 向量一致。
+# HTTP / SSE / WebSocket listening TCP port (1..65535). Must not collide with other services.
+port: 9001
+
+# Ordered list of joint names expected in JointState / JointCommand vectors.
+# Must match the aggregated proprio_state joint order emitted upstream.
 joint_order:
   - joint1
   - joint2
@@ -19,61 +22,100 @@ joint_order:
   - joint6
   - gripper
 
-# Dora input ids for image streams.
-# 这些 id 必须与 dataflow.yaml 中 gateway.inputs 的图像键一致。
+# Dora input port IDs carrying camera Image streams.
+# Every entry must match an input key declared under the gateway node in dataflow.yaml.
 image_input_ids:
   - image/wrist
   - image/top
 
-state_broadcast_hz: 50    # 状态推送频率 (Hz)，默认 50，运行时限制为 0.1-120。
-image_broadcast_hz: 24    # 图像推送频率 (Hz)，默认 24，运行时限制为 0.1-120。
-ws_send_timeout_sec: 1.0  # WebSocket 单次发送超时 (秒)，最小 0.1。
-jpeg_quality: 85          # Web 端图像 JPEG 质量，范围 1-100。
-policy_id: default        # 展示/控制使用的策略标识，通常保持 default。
-command_queue_capacity: 256  # 普通出站命令上限；另保留一个 safety stop 槽位。
+# Outbound state WebSocket broadcast rate in Hz (default 50.0, clamped to 0.1..120.0).
+# Legacy alias `broadcast_hz` is also accepted when `state_broadcast_hz` is omitted.
+state_broadcast_hz: 50
 
-# Gateway-owned Tool discovery and Query/Action invocation is opt-in. Public callers
-# use request_input_id/response_output_id and never provide endpoint_instance_id;
-# provider instances are private routing state. Each provider shares one input for
-# register/unregister/invoke.response/tool.error and one output for
-# registry.response/invoke.request.
+# Outbound image WebSocket broadcast rate in Hz (default 24.0, clamped to 0.1..120.0).
+image_broadcast_hz: 24
+
+# Per-message WebSocket send timeout in seconds (default 1.0, minimum 0.1).
+ws_send_timeout_sec: 1.0
+
+# JPEG compression quality for browser/WebSocket image frames (integer 1..100, default 85).
+jpeg_quality: 85
+
+# Logical policy identifier reported in runtime status payloads (default "default").
+policy_id: default
+
+# Maximum queued outbound normal control commands (positive integer, default 256;
+# an additional dedicated slot is reserved for emergency/safety stop commands).
+command_queue_capacity: 256
+
+# Gateway-owned Forge Tool discovery and Query / Action / Session invocation plane (opt-in).
 tools:
+  # Enable the /tools/* and /invocations/* HTTP+SSE API and Dora Tool routing (default false;
+  # when true, `providers` must declare at least one provider route).
   enabled: false
-  lease_ttl_ms: 15000
-  invoke_timeout_ms: 5000  # HTTP/Dora caller timeout 的最大值；caller 只能缩短。
-  invocation_capacity: 128 # active 与 retention 中 Action invocation 的总量硬上限。
-  event_capacity: 128      # 每个 Action invocation 保留的最新事件数。
-  retention_sec: 300       # terminal result/event 的内存保留时间。
-  request_input_id: tool_request
-  response_output_id: tool_response
-  providers: []
-  # providers:
-  #   - endpoint_id: vision.yolo
-  #     input_id: yolo/to_gateway
-  #     output_id: gateway/to_yolo
-  specs: []
-  # specs:
-  #   - tool_id: robot.pick
-  #     implementation_id: piper.primary
-  #     endpoint_id: robot.piper
-  #     operation: pick
-  #     semantics: action
-  #     description: Pick one object.
-  #     input_schema: {}
-  #     output_schema: {}
-  #     readiness: [proprio_state]
-  #     robot_frame_profile:
-  #       robot_id: piper
-  #       base_frame: base
-  #       tool_frame: gripper
-  #       frames: {}
-  #       directions:
-  #         forward: {frame: base, axis: x, sign: 1}
 
+  # Provider registration lease time-to-live in milliseconds (positive integer, default 15000).
+  lease_ttl_ms: 15000
+
+  # Maximum per-call synchronous Query / invoke admission timeout in milliseconds
+  # (positive integer, default 5000; callers may request a shorter timeout, never longer).
+  invoke_timeout_ms: 5000
+
+  # Concurrency-fence retention window in milliseconds after an Action closes in an
+  # ambiguous/unknown state without provider terminal confirmation (default 30000).
+  ambiguous_fence_ttl_ms: 30000
+
+  # Hard cap on total tracked Action/Session invocations across active + retained history (default 128).
+  invocation_capacity: 128
+
+  # Maximum number of recent progress/lifecycle events retained per invocation (default 128).
+  event_capacity: 128
+
+  # Seconds to retain terminal invocation results and SSE replay buffers in memory (default 300.0, >= 0).
+  retention_sec: 300
+
+  # Dora input port ID for Dora-native public Tool callers (default "tool_request").
+  request_input_id: tool_request
+
+  # Dora output port ID for Dora-native public Tool responses (default "tool_response").
+  response_output_id: tool_response
+
+  # Provider route table mapping each ToolEndpoint `endpoint_id` to its Dora input/output ports:
+  #   - endpoint_id: logical provider endpoint ID (e.g. "motion.server")
+  #     input_id: gateway Dora input receiving register/response envelopes from the provider
+  #     output_id: gateway Dora output sending registry ack / invoke envelopes to the provider
+  providers: []
+
+  # Static Tool catalogue specifications exposed to callers:
+  #   - tool_id: unique public tool identifier (e.g. "motion.move_pose")
+  #     implementation_id: concrete implementation identifier
+  #     endpoint_id: owning provider `endpoint_id` (must appear in `providers` when enabled)
+  #     operation: provider operation name dispatched on `endpoint_id`
+  #     semantics: invocation model ("query" | "action" | "session")
+  #     description: human/LLM-readable summary of the tool contract
+  #     input_schema: JSON Schema object validating caller arguments
+  #     output_schema: JSON Schema object describing structured outputs
+  #     readiness: required runtime signals before ready=true (e.g. ["proprio_state", "image:image/top"])
+  #     robot_frame_profile: optional coordinate frame metadata ({robot_id, base_frame, tool_frame, frames, directions})
+  specs: []
+
+# Runtime start & tool readiness gates.
 readiness:
-  require_proprio_state: true   # true 时，收到本体状态后才允许 /runtime/start 生效。
-  require_images: true          # true 时，所有 image_input_ids 都收到新图像后才允许启动。
-  require_state_client: false   # true 时，必须有状态 WebSocket 客户端连接后才允许启动。
-  require_image_client: false   # true 时，必须有图像 WebSocket 客户端连接后才允许启动。
-  proprio_stale_after_sec: 2.0  # 本体状态超过该秒数未更新则视为未就绪；设为 null 保留 presence-only 兼容模式。
-  image_stale_after_sec: 2.0    # 图像超过该秒数未更新则视为未就绪，最小 0.1。
+  # Require fresh proprio_state before /runtime/start succeeds (boolean, default true).
+  require_proprio_state: true
+
+  # Require fresh frames on all `image_input_ids` before /runtime/start succeeds (boolean, default true).
+  require_images: true
+
+  # Require at least one connected state WebSocket subscriber before starting (boolean, default false).
+  require_state_client: false
+
+  # Require at least one connected image WebSocket subscriber before starting (boolean, default false).
+  require_image_client: false
+
+  # Maximum age in seconds before `proprio_state` is treated as stale/unready (default 2.0, minimum 0.1;
+  # set to null for legacy presence-only check).
+  proprio_stale_after_sec: 2.0
+
+  # Maximum age in seconds before an image stream is treated as stale/unready (default 2.0, minimum 0.1).
+  image_stale_after_sec: 2.0
