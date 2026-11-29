@@ -225,3 +225,4 @@ def test_config_example_parses() -> None:
 
     assert cfg.joint_order
     assert cfg.readiness.require_proprio_state is True
+    assert cfg.tools.ambiguous_fence_ttl_ms == 30_000

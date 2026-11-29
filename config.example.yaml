@@ -1,15 +1,20 @@
-# Gateway node example config.
-# Run with:
-#   gateway --config config.example.yaml
+# Gateway 节点配置示例
+# 启动方式：
+#   uv run python main.py --config config.example.yaml
+#   （若使用 PyInstaller 冻结产物：./dist/forge_gateway --config config.example.yaml）
 #
-# Gateway 将 Dora 中的机器人状态、动作和图像转为 HTTP/WebSocket 接口。
-# 频率字段会被限制在 0.1-120 Hz，JPEG 质量范围为 1-100。
+# Gateway 将 Dora 的 JointState / JointCommand / Image 数据流以及可选的 Forge Tool
+# 端点桥接为统一的 HTTP/REST、SSE 与 WebSocket 服务接口。
 
-host: 127.0.0.1  # 监听地址；127.0.0.1 仅本机访问，0.0.0.0 允许局域网访问。
-port: 9001       # HTTP/WebSocket 端口；需避免与其他服务冲突。
+# 服务监听绑定地址（字符串，默认 "127.0.0.1"）：
+# 设为 127.0.0.1 仅允许本机回环访问；设为 0.0.0.0 可向局域网开放访问。
+host: 127.0.0.1
 
-# Display/order filter for JointState and JointCommand values.
-# 顺序必须与 task_robot 输出的 JointState/JointCommand 向量一致。
+# HTTP / SSE / WebSocket 监听 TCP 端口（整数，范围 1..65535，默认 9001），注意避免与其他服务冲突。
+port: 9001
+
+# JointState / JointCommand 向量中关节名称的有序唯一列表（字符串数组）。
+# 必须与上游发布的聚合 proprio_state 关节顺序严格一致。
 joint_order:
   - joint1
   - joint2
@@ -19,61 +24,99 @@ joint_order:
   - joint6
   - gripper
 
-# Dora input ids for image streams.
-# 这些 id 必须与 dataflow.yaml 中 gateway.inputs 的图像键一致。
+# 接收相机图像流的 Dora 输入端口 ID 列表（唯一非空字符串数组）。
+# 列表中每一项必须与 dataflow.yaml 中 gateway 节点声明的图像输入端口名一致。
 image_input_ids:
   - image/wrist
   - image/top
 
-state_broadcast_hz: 50    # 状态推送频率 (Hz)，默认 50，运行时限制为 0.1-120。
-image_broadcast_hz: 24    # 图像推送频率 (Hz)，默认 24，运行时限制为 0.1-120。
-ws_send_timeout_sec: 1.0  # WebSocket 单次发送超时 (秒)，最小 0.1。
-jpeg_quality: 85          # Web 端图像 JPEG 质量，范围 1-100。
-policy_id: default        # 展示/控制使用的策略标识，通常保持 default。
-command_queue_capacity: 256  # 普通出站命令上限；另保留一个 safety stop 槽位。
+# 状态 WebSocket 向外广播的节流频率，单位 Hz（有限数值，默认 50.0，自动钳制到 0.1..120.0）。
+# 当未设置 state_broadcast_hz 时，也兼容旧版别名字段 `broadcast_hz`（两者不可同时设置）。
+state_broadcast_hz: 50
 
-# Gateway-owned Tool discovery and Query/Action invocation is opt-in. Public callers
-# use request_input_id/response_output_id and never provide endpoint_instance_id;
-# provider instances are private routing state. Each provider shares one input for
-# register/unregister/invoke.response/tool.error and one output for
-# registry.response/invoke.request.
+# 图像 WebSocket 向外广播的节流频率，单位 Hz（有限数值，默认 24.0，自动钳制到 0.1..120.0）。
+image_broadcast_hz: 24
+
+# 单条 WebSocket 消息发送超时时间，单位秒（有限数值，默认 1.0，下限钳制为 0.1）。
+ws_send_timeout_sec: 1.0
+
+# 推送至浏览器 / WebSocket 的图像帧 JPEG 压缩质量（整数，范围 1..100，默认 85）。
+jpeg_quality: 85
+
+# 运行时状态载荷中上报的逻辑策略标识符（非空字符串，默认 "default"）。
+policy_id: default
+
+# 常规控制指令出站队列的最大容量（正整数，默认 256；紧急/安全停机指令额外保留独立专用槽位）。
+command_queue_capacity: 256
+
+# Gateway 托管的 Forge Tool 发现与 Query / Action / Session 调用控制面配置（按需开启）。
 tools:
+  # 是否启用 /tools/* 与 /invocations/* HTTP+SSE 接口及 Dora Tool 路由（布尔值，默认 false；
+  # 设为 true 时，`providers` 至少需要声明一条下游提供方路由）。
   enabled: false
-  lease_ttl_ms: 15000
-  invoke_timeout_ms: 5000  # HTTP/Dora caller timeout 的最大值；caller 只能缩短。
-  invocation_capacity: 128 # active 与 retention 中 Action invocation 的总量硬上限。
-  event_capacity: 128      # 每个 Action invocation 保留的最新事件数。
-  retention_sec: 300       # terminal result/event 的内存保留时间。
-  request_input_id: tool_request
-  response_output_id: tool_response
-  providers: []
-  # providers:
-  #   - endpoint_id: vision.yolo
-  #     input_id: yolo/to_gateway
-  #     output_id: gateway/to_yolo
-  specs: []
-  # specs:
-  #   - tool_id: robot.pick
-  #     implementation_id: piper.primary
-  #     endpoint_id: robot.piper
-  #     operation: pick
-  #     semantics: action
-  #     description: Pick one object.
-  #     input_schema: {}
-  #     output_schema: {}
-  #     readiness: [proprio_state]
-  #     robot_frame_profile:
-  #       robot_id: piper
-  #       base_frame: base
-  #       tool_frame: gripper
-  #       frames: {}
-  #       directions:
-  #         forward: {frame: base, axis: x, sign: 1}
 
+  # 下游 ToolEndpoint 提供方注册租约有效期（TTL），单位毫秒（正整数，默认 15000）。
+  lease_ttl_ms: 15000
+
+  # 单次同步 Query 调用或 Action/Session 准入握手的默认最大超时时间，单位毫秒
+  # （正整数，默认 5000；调用方可请求更短超时，但不会超过此上限）。
+  invoke_timeout_ms: 5000
+
+  # 当 Action 因未知/模糊状态（未收到提供方终态确认）关闭后，并发围栏的保留时间窗口，
+  # 单位毫秒（正整数，默认 30000），用于防止物理状态未确认前重入下发。
+  ambiguous_fence_ttl_ms: 30000
+
+  # 内存中同时追踪的活跃与已完成 Action/Session 调用记录数硬上限（正整数，默认 128）。
+  invocation_capacity: 128
+
+  # 单次调用保留的最近进度/生命周期事件缓冲条数上限（正整数，默认 128）。
+  event_capacity: 128
+
+  # 终态调用结果与 SSE 历史重放缓冲在内存中的保留时长，单位秒（有限非负数，默认 300.0）。
+  retention_sec: 300
+
+  # 面向 Dora 原生公共 Tool 调用方的请求输入端口 ID（非空字符串，默认 "tool_request"）。
+  request_input_id: tool_request
+
+  # 面向 Dora 原生公共 Tool 调用方的响应输出端口 ID（非空字符串，默认 "tool_response"）。
+  response_output_id: tool_response
+
+  # 下游 ToolEndpoint 提供方路由表，将每个 `endpoint_id` 映射到 Gateway 的 Dora 输入/输出端口：
+  #   - endpoint_id: 提供方逻辑端点 ID（如 "motion.server"）
+  #     input_id: Gateway 接收该提供方注册与执行响应信封的 Dora 输入端口 ID
+  #     output_id: Gateway 向该提供方下发注册确认与调用信封的 Dora 输出端口 ID
+  providers: []
+
+  # 向外部调用方暴露的静态 Tool 目录规格列表，每项字段说明如下：
+  #   - tool_id: 全局唯一的公开工具标识（如 "motion.move_pose"）
+  #     implementation_id: 具体实现标识符
+  #     endpoint_id: 归属的下游提供方 `endpoint_id`（启用 tools 时必须存在于 `providers` 中）
+  #     operation: 转发至该 `endpoint_id` 的具体操作名
+  #     semantics: 调用语义模型（"query" | "action" | "session"）
+  #     description: 面向用户与大模型的工具契约说明
+  #     input_schema: 校验调用方入参的 JSON Schema 对象
+  #     output_schema: 描述结构化返回结果的 JSON Schema 对象
+  #     readiness: 工具置为 ready=true 前必须满足的运行信号列表（如 ["proprio_state", "image:image/top"]）
+  #     robot_frame_profile: 可选坐标系语义描述（含 robot_id、base_frame、tool_frame、frames、directions）
+  specs: []
+
+# 运行时启动与工具就绪门禁配置。
 readiness:
-  require_proprio_state: true   # true 时，收到本体状态后才允许 /runtime/start 生效。
-  require_images: true          # true 时，所有 image_input_ids 都收到新图像后才允许启动。
-  require_state_client: false   # true 时，必须有状态 WebSocket 客户端连接后才允许启动。
-  require_image_client: false   # true 时，必须有图像 WebSocket 客户端连接后才允许启动。
-  proprio_stale_after_sec: 2.0  # 本体状态超过该秒数未更新则视为未就绪；设为 null 保留 presence-only 兼容模式。
-  image_stale_after_sec: 2.0    # 图像超过该秒数未更新则视为未就绪，最小 0.1。
+  # 调用 /runtime/start 启动前是否要求已收到新鲜的 proprio_state（布尔值，默认 true）。
+  require_proprio_state: true
+
+  # 调用 /runtime/start 启动前是否要求所有 `image_input_ids` 均已收到新鲜图像帧（布尔值，默认 true）。
+  require_images: true
+
+  # 启动前是否要求至少存在一个已连接的状态 WebSocket 订阅客户端（布尔值，默认 false）。
+  require_state_client: false
+
+  # 启动前是否要求至少存在一个已连接的图像 WebSocket 订阅客户端（布尔值，默认 false）。
+  require_image_client: false
+
+  # `proprio_state` 被判定为过期未就绪的最大允许帧龄，单位秒（默认 2.0，最小 0.1；
+  # 设为 null 时退化为仅检查是否曾收到过状态帧）。
+  proprio_stale_after_sec: 2.0
+
+  # 图像流被判定为过期未就绪的最大允许帧龄，单位秒（默认 2.0，最小 0.1）。
+  image_stale_after_sec: 2.0

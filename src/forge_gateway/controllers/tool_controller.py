@@ -16,6 +16,19 @@ from forge_gateway.controllers.utils import json_response, read_json
 from forge_gateway.services.tool_gateway_service import tool_error_from_response
 
 _INVOKE_BODY_KEYS = frozenset(("arguments", "caller_id", "timeout_ms"))
+# An SSE subscriber must observe a new invocation event within a single Action
+# step budget, so the stream polls the retained event log on a 20 ms cadence.
+# Keepalive comments only protect idle connections from proxy timeouts: they must
+# never pace event delivery, which is why the two intervals are independent.
+_SSE_POLL_INTERVAL_SEC = 0.02
+_SSE_KEEPALIVE_INTERVAL_SEC = 1.0
+
+
+def _sse_event_frame(event: Any) -> str:
+    """Render one retained invocation event as a Server-Sent Event frame."""
+
+    payload = json.dumps(event.to_dict(), separators=(",", ":"))
+    return f"id: {event.sequence}\nevent: {event.type}\ndata: {payload}\n\n"
 
 
 def _error_payload(error: ToolError) -> dict[str, Any]:
@@ -415,6 +428,7 @@ def register_tool_routes(app: FastAPI, runtime: Any) -> None:
 
         async def stream():
             sequence = after
+            last_keepalive_at: float | None = None
             while True:
                 if await request.is_disconnected():
                     return
@@ -426,10 +440,11 @@ def register_tool_routes(app: FastAPI, runtime: Any) -> None:
                 if events:
                     for event in events:
                         sequence = event.sequence
-                        payload = json.dumps(event.to_dict(), separators=(",", ":"))
-                        yield (
-                            f"id: {sequence}\nevent: {event.type}\ndata: {payload}\n\n"
-                        )
+                        yield _sse_event_frame(event)
+                    # Real data was just delivered: a keepalive comment would be
+                    # redundant, so restart the keepalive clock instead of
+                    # pacing the next poll with it.
+                    last_keepalive_at = time.monotonic()
                 else:
                     snapshot = runtime.tool_gateway.action_invocation_snapshot(
                         invocation_id
@@ -441,9 +456,24 @@ def register_tool_routes(app: FastAPI, runtime: Any) -> None:
                         "stopped",
                         "unknown",
                     ):
+                        # A terminal event can be appended between the poll above
+                        # and this snapshot: flush the tail once so the caller can
+                        # never lose the terminal frame inside that race.
+                        tail = runtime.tool_gateway.action_invocations.events_after(
+                            execution_key, sequence, now=time.monotonic()
+                        )
+                        for event in tail or ():
+                            sequence = event.sequence
+                            yield _sse_event_frame(event)
                         return
-                    yield ": keepalive\n\n"
-                    await asyncio.sleep(1.0)
+                    now_mono = time.monotonic()
+                    if (
+                        last_keepalive_at is None
+                        or now_mono - last_keepalive_at >= _SSE_KEEPALIVE_INTERVAL_SEC
+                    ):
+                        last_keepalive_at = now_mono
+                        yield ": keepalive\n\n"
+                    await asyncio.sleep(_SSE_POLL_INTERVAL_SEC)
 
         return StreamingResponse(
             stream(),
