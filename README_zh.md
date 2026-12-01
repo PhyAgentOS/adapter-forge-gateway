@@ -2,6 +2,38 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+## 节点接口与接线
+
+连接 Agent、Dora 调用方和 Tool 提供节点。在 profile 中开启 tools、接通每个 provider 的收发端口，再配置对外 Tool ID 对应的 operation。
+
+| 运行入口 | 输入 | 输出 | 常见上游类型 | 常见下游类型 |
+| --- | --- | --- | --- | --- |
+| `python main.py --config …` | `tool_request`, `providers[].input_id`, `proprio_state`, `image/*`, `action`, `runtime_status`, `record_status`, `playback_status`, `tick` | `tool_response`, `providers[].output_id`, `policy_command` | 调用方 / 机器人 / 策略 | 调用方 / 策略 |
+
+端口定义 · [config.example.yaml](config.example.yaml) · [main.py](main.py) · [dora_adapter.py](src/forge_gateway/adapters/dora_adapter.py) · [dora_runtime.py](src/forge_gateway/adapters/dora_runtime.py) · [tool_dora.py](src/forge_gateway/adapters/tool_dora.py) · [tool_controller.py](src/forge_gateway/controllers/tool_controller.py)
+
+[FR3 虚拟机器人 Skill 中的集成接线](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/dataflow.yaml)
+
+### Endpoint 注册与 Tool 映射
+
+通过 `tools.providers` 接收注册并路由请求，在 `tools.specs` 中把 `tool_id` 绑定到 `endpoint_id`、`operation` 与 `implementation_id`。使用 `GET /tools` 查看注册后的目录。 [config.example.yaml](config.example.yaml) · [api.md](docs/api.md)
+
+| 示例 profile 中的 Tool ID | Endpoint / operation | 映射来源 |
+| --- | --- | --- |
+| `motion.resolve_relative_pose` | `motion.relative_pose / resolve` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+| `motion.move_pose` | `motion.server / move_pose` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+| `gripper.set_opening` | `gripper.controller / set_opening` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+
+### 版本适用范围
+
+| 分支 | 运行环境 | 对应版本源码 |
+| --- | --- | --- |
+| `master` | Forge 2.x | [pyproject.toml](pyproject.toml) · [接口实现](main.py) |
+| `stable/1.x` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/075fc0031c5dfc4a748cb74571106065deae75be/pyproject.toml) · [接口实现](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/075fc0031c5dfc4a748cb74571106065deae75be/main.py) |
+| `release/gateway-1.1.2` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/341b3778d5aa526f1253df4dd6ebce18c2d21632/pyproject.toml) · [接口实现](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/341b3778d5aa526f1253df4dd6ebce18c2d21632/main.py) |
+
+默认分支将 SSE 轮询与保活分开调度；release 分支保留 1.1.2 发布快照。
+
 ## BREAKING CHANGE：Forge 2.x / Dora 1.x 迁移
 
 本次从 Forge 1.x / Dora 0.4.x 升级需要协同部署。节点对接前必须对齐 Forge 包、Dora CLI/coordinator/daemon、本节点及上下游节点的版本；不支持在 Forge 1.x 部署中只替换单个节点。可执行产物也需要使用匹配环境重新构建和部署。仍使用旧技术栈的部署请保留在 `stable/1.x`。

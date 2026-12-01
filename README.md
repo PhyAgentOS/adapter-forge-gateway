@@ -2,6 +2,38 @@
 
 [English](README.md) | [简体中文](README_zh.md)
 
+## Node interfaces and wiring
+
+Connect agents and Dora clients to Tool providers. Enable tools in the profile, wire each provider’s input and output, then bind public Tool IDs to operations in the same profile.
+
+| Entry point | Inputs | Outputs | Typical upstream | Typical downstream |
+| --- | --- | --- | --- | --- |
+| `python main.py --config …` | `tool_request`, `providers[].input_id`, `proprio_state`, `image/*`, `action`, `runtime_status`, `record_status`, `playback_status`, `tick` | `tool_response`, `providers[].output_id`, `policy_command` | caller / robot / policy | caller / policy |
+
+Port definitions · [config.example.yaml](config.example.yaml) · [main.py](main.py) · [dora_adapter.py](src/forge_gateway/adapters/dora_adapter.py) · [dora_runtime.py](src/forge_gateway/adapters/dora_runtime.py) · [tool_dora.py](src/forge_gateway/adapters/tool_dora.py) · [tool_controller.py](src/forge_gateway/controllers/tool_controller.py)
+
+[Integration example in the FR3 fake-robot Skill](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/dataflow.yaml)
+
+### Endpoints and Tool bindings
+
+Configure `tools.providers` to receive registration and route requests, then map `tool_id` to `endpoint_id`, `operation` and `implementation_id` in `tools.specs`. Inspect the registered catalog with `GET /tools`. [config.example.yaml](config.example.yaml) · [api.md](docs/api.md)
+
+| Tool ID in the example profile | Endpoint / operation | Binding source |
+| --- | --- | --- |
+| `motion.resolve_relative_pose` | `motion.relative_pose / resolve` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+| `motion.move_pose` | `motion.server / move_pose` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+| `gripper.set_opening` | `gripper.controller / set_opening` | [adapter-franka-fr3 / gateway.yaml](https://github.com/PhyAgentOS/adapter-franka-fr3/blob/764d8c71a597da6b7a695d7ccce03359ebffc985/examples/03_workflows/paos_move_arm_by_ee/skill/profiles/franka_fake/gateway.yaml) |
+
+### Version lines
+
+| Branch | Runtime family | Source for this line |
+| --- | --- | --- |
+| `master` | Forge 2.x | [pyproject.toml](pyproject.toml) · [interface](main.py) |
+| `stable/1.x` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/075fc0031c5dfc4a748cb74571106065deae75be/pyproject.toml) · [interface](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/075fc0031c5dfc4a748cb74571106065deae75be/main.py) |
+| `release/gateway-1.1.2` | Forge 1.x | [pyproject.toml](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/341b3778d5aa526f1253df4dd6ebce18c2d21632/pyproject.toml) · [interface](https://github.com/PhyAgentOS/adapter-forge-gateway/blob/341b3778d5aa526f1253df4dd6ebce18c2d21632/main.py) |
+
+The default branch separates SSE polling from keepalives. The release branch records the 1.1.2 snapshot.
+
 ## BREAKING CHANGE: Forge 2.x / Dora 1.x migration
 
 This migration from Forge 1.x / Dora 0.4.x requires coordinated deployment. Align the Forge packages, Dora CLI/coordinator/daemon, this node and its peer nodes before connecting a dataflow; replacing only one node in a Forge 1.x deployment is unsupported. Rebuild and redeploy executable artifacts with the matching environment. Keep `stable/1.x` for deployments that still use the previous stack.
